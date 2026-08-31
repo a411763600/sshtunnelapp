@@ -1,38 +1,13 @@
-name: Build Executables
+name: Build Intel Mac Only
 
 on:
   push:
     branches: [ main, master ]
-  workflow_dispatch:  # 允许手动触发
+  workflow_dispatch:
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      
-      - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
-          pip install pyinstaller
-      
-      - name: Build Windows exe
-        run: |
-          pyinstaller -F -w -n SSHSOCKS5Manager ssh_socks5_manager.py
-      
-      - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SSHSOCKS5Manager-Windows
-          path: dist/SSHSOCKS5Manager.exe
-
   build-macos-intel:
-    runs-on: macos-12  # Intel Mac (macOS 12 Monterey)
+    runs-on: macos-12
     steps:
       - uses: actions/checkout@v4
       
@@ -46,84 +21,11 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
       
-      - name: Build macOS Intel app
-        run: |
-          pyinstaller -F -w -n SSHSOCKS5Manager ssh_socks5_manager.py
+      - name: Build
+        run: pyinstaller -F -w -n SSHSOCKS5Manager ssh_socks5_manager.py
       
-      - name: Create Intel package
-        run: |
-          mkdir -p dist/SSHSOCKS5Manager-Mac-Intel
-          cp -r dist/SSHSOCKS5Manager.app dist/SSHSOCKS5Manager-Mac-Intel/
-          pyinstaller -F -n SSHSOCKS5Manager-CLI ssh_socks5_manager.py
-          cp dist/SSHSOCKS5Manager-CLI dist/SSHSOCKS5Manager-Mac-Intel/
-          echo '#!/bin/bash' > dist/SSHSOCKS5Manager-Mac-Intel/run.sh
-          echo 'cd "$(dirname "$0")"' >> dist/SSHSOCKS5Manager-Mac-Intel/run.sh
-          echo './SSHSOCKS5Manager-CLI' >> dist/SSHSOCKS5Manager-Mac-Intel/run.sh
-          chmod +x dist/SSHSOCKS5Manager-Mac-Intel/run.sh
-      
-      - name: Upload macOS Intel artifact
+      - name: Upload
         uses: actions/upload-artifact@v4
         with:
           name: SSHSOCKS5Manager-macOS-Intel
-          path: dist/SSHSOCKS5Manager-Mac-Intel
-
-  build-macos-arm:
-    runs-on: macos-latest  # Apple Silicon (M1/M2/M3)
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      
-      - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
-          pip install pyinstaller
-      
-      - name: Build macOS ARM app
-        run: |
-          pyinstaller -F -w -n SSHSOCKS5Manager ssh_socks5_manager.py
-      
-      - name: Create ARM package
-        run: |
-          mkdir -p dist/SSHSOCKS5Manager-Mac-ARM
-          cp -r dist/SSHSOCKS5Manager.app dist/SSHSOCKS5Manager-Mac-ARM/
-          pyinstaller -F -n SSHSOCKS5Manager-CLI ssh_socks5_manager.py
-          cp dist/SSHSOCKS5Manager-CLI dist/SSHSOCKS5Manager-Mac-ARM/
-          echo '#!/bin/bash' > dist/SSHSOCKS5Manager-Mac-ARM/run.sh
-          echo 'cd "$(dirname "$0")"' >> dist/SSHSOCKS5Manager-Mac-ARM/run.sh
-          echo './SSHSOCKS5Manager-CLI' >> dist/SSHSOCKS5Manager-Mac-ARM/run.sh
-          chmod +x dist/SSHSOCKS5Manager-Mac-ARM/run.sh
-      
-      - name: Upload macOS ARM artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SSHSOCKS5Manager-macOS-ARM
-          path: dist/SSHSOCKS5Manager-Mac-ARM
-
-  build-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      
-      - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
-          pip install pyinstaller
-      
-      - name: Build Linux binary
-        run: |
-          pyinstaller -F -n SSHSOCKS5Manager ssh_socks5_manager.py
-      
-      - name: Upload Linux artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SSHSOCKS5Manager-Linux
-          path: dist/SSHSOCKS5Manager
+          path: dist/SSHSOCKS5Manager.app
