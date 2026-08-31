@@ -23,13 +23,13 @@ jobs:
       
       - name: Build Windows exe
         run: |
-          pyinstaller -F -w -n SSHTunnelManager ssh_tunnel_manager.py
+          pyinstaller -F -w -n SSHSOCKS5Manager ssh_socks5_manager.py
       
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SSHTunnelManager-Windows
-          path: dist/SSHTunnelManager.exe
+          name: SSHSOCKS5Manager-Windows
+          path: dist/SSHSOCKS5Manager.exe
 
   build-macos:
     runs-on: macos-latest
@@ -48,13 +48,13 @@ jobs:
       
       - name: Build macOS app
         run: |
-          pyinstaller -F -w -n SSHTunnelManager ssh_tunnel_manager.py
+          pyinstaller -F -w -n SSHSOCKS5Manager ssh_socks5_manager.py
       
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SSHTunnelManager-macOS
-          path: dist/SSHTunnelManager.app
+          name: SSHSOCKS5Manager-macOS
+          path: dist/SSHSOCKS5Manager.app
 
   build-linux:
     runs-on: ubuntu-latest
@@ -73,10 +73,10 @@ jobs:
       
       - name: Build Linux binary
         run: |
-          pyinstaller -F -n SSHTunnelManager ssh_tunnel_manager.py
+          pyinstaller -F -n SSHSOCKS5Manager ssh_socks5_manager.py
       
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SSHTunnelManager-Linux
-          path: dist/SSHTunnelManager
+          name: SSHSOCKS5Manager-Linux
+          path: dist/SSHSOCKS5Manager
