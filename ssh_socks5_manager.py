@@ -273,39 +273,48 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_NAME)
-        self.geometry("580x340")
-        self.minsize(520, 280)
+        self.geometry("640x400")
+        self.minsize(600, 350)
 
         self.profiles = self._load()
         self.conns = {}
 
-        top = ttk.Frame(self, padding=8)
-        top.pack(fill="x")
-        ttk.Button(top, text="＋ 新增代理", command=self.add_profile).pack(side="left")
+        # 主容器
+        main = ttk.Frame(self, padding=8)
+        main.pack(fill="both", expand=True)
 
+        # 顶部按钮
+        top = ttk.Frame(main)
+        top.pack(fill="x", pady=(0, 8))
+        ttk.Button(top, text="＋ 新增代理", command=self.add_profile).pack(side="left")
+        ttk.Button(top, text="清理本地端口", command=self.cleanup_port).pack(side="left", padx=(8, 0))
+
+        # 表格
         cols = ("name", "addr", "local_port", "status")
-        self.tree = ttk.Treeview(self, columns=cols, show="headings", height=12)
+        self.tree = ttk.Treeview(main, columns=cols, show="headings", height=10)
         self.tree.heading("name", text="名称")
         self.tree.heading("addr", text="SSH 服务器")
         self.tree.heading("local_port", text="本地 SOCKS5")
         self.tree.heading("status", text="状态")
-        self.tree.column("name", width=120)
-        self.tree.column("addr", width=200)
-        self.tree.column("local_port", width=100)
+        self.tree.column("name", width=100)
+        self.tree.column("addr", width=220)
+        self.tree.column("local_port", width=90)
         self.tree.column("status", width=120)
-        self.tree.pack(fill="both", expand=True, padx=8, pady=4)
+        self.tree.pack(fill="both", expand=True, pady=4)
 
-        bar = ttk.Frame(self, padding=8)
-        bar.pack(fill="x")
-        ttk.Button(bar, text="启动", command=self.start_sel).pack(side="left", padx=4)
-        ttk.Button(bar, text="停止", command=self.stop_sel).pack(side="left", padx=4)
-        ttk.Button(bar, text="编辑", command=self.edit_sel).pack(side="left", padx=4)
-        ttk.Button(bar, text="删除", command=self.del_sel).pack(side="left", padx=4)
+        # 底部按钮 - 使用 grid 防止遮挡
+        bar = ttk.Frame(main)
+        bar.pack(fill="x", pady=(8, 0))
+        ttk.Button(bar, text="启动", width=8, command=self.start_sel).grid(row=0, column=0, padx=2)
+        ttk.Button(bar, text="停止", width=8, command=self.stop_sel).grid(row=0, column=1, padx=2)
+        ttk.Button(bar, text="编辑", width=8, command=self.edit_sel).grid(row=0, column=2, padx=2)
+        ttk.Button(bar, text="删除", width=8, command=self.del_sel).grid(row=0, column=3, padx=2)
+        ttk.Button(bar, text="复制代理地址", width=12, command=self.copy_proxy).grid(row=0, column=4, padx=2)
         self.tree.bind("<Double-1>", lambda e: self.toggle_sel())
 
         # 底部提示
-        hint = ttk.Label(self, text="启动后，浏览器代理设置: SOCKS5 主机 127.0.0.1 端口 1080", foreground="#666")
-        hint.pack(pady=4)
+        hint = ttk.Label(main, text="启动后，浏览器代理: SOCKS5 主机 127.0.0.1 端口 1080", foreground="#666")
+        hint.pack(pady=(8, 0))
 
         self._refresh()
         self.protocol("WM_DELETE_WINDOW", self._quit)
@@ -413,6 +422,71 @@ class App(tk.Tk):
         for name in list(self.conns):
             self._stop(name)
         self.destroy()
+
+    def cleanup_port(self):
+        """清理本地 SOCKS5 端口占用"""
+        import subprocess
+        import sys
+        
+        # 获取当前选中的端口，默认 1080
+        name = self._sel_name()
+        port = 1080
+        if name:
+            p = self._profile(name)
+            if p:
+                port = int(p.get("local_port", 1080))
+        
+        try:
+            if sys.platform == "win32":
+                # Windows: 查找并杀掉占用端口的进程
+                result = subprocess.run(
+                    ["netstat", "-ano"],
+                    capture_output=True, text=True
+                )
+                killed = []
+                for line in result.stdout.splitlines():
+                    if f":{port}" in line and "LISTENING" in line:
+                        parts = line.split()
+                        if len(parts) >= 5:
+                            pid = parts[-1]
+                            # 不杀自己
+                            if pid != str(os.getpid()):
+                                subprocess.run(["taskkill", "/F", "/PID", pid], 
+                                             capture_output=True)
+                                killed.append(pid)
+                if killed:
+                    messagebox.showinfo("完成", f"已清理端口 {port}，结束进程: {', '.join(killed)}")
+                else:
+                    messagebox.showinfo("提示", f"端口 {port} 未被占用或无法清理")
+            else:
+                # Mac/Linux: 使用 lsof
+                result = subprocess.run(
+                    ["lsof", "-ti", f":{port}"],
+                    capture_output=True, text=True
+                )
+                if result.stdout.strip():
+                    pids = result.stdout.strip().split()
+                    for pid in pids:
+                        if pid != str(os.getpid()):
+                            subprocess.run(["kill", "-9", pid], capture_output=True)
+                    messagebox.showinfo("完成", f"已清理端口 {port}，结束进程: {', '.join(pids)}")
+                else:
+                    messagebox.showinfo("提示", f"端口 {port} 未被占用")
+        except Exception as e:
+            messagebox.showerror("错误", f"清理失败: {e}")
+
+    def copy_proxy(self):
+        """复制代理地址到剪贴板"""
+        name = self._sel_name()
+        port = 1080
+        if name:
+            p = self._profile(name)
+            if p:
+                port = int(p.get("local_port", 1080))
+        proxy = f"127.0.0.1:{port}"
+        self.clipboard_clear()
+        self.clipboard_append(proxy)
+        self._set_status(name or "", f"已复制 {proxy}")
 
 
 if __name__ == "__main__":
