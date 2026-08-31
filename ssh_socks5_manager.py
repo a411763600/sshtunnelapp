@@ -287,7 +287,7 @@ class App(tk.Tk):
         top = ttk.Frame(main)
         top.pack(fill="x", pady=(0, 8))
         ttk.Button(top, text="＋ 新增代理", command=self.add_profile).pack(side="left")
-        ttk.Button(top, text="清理本地端口", command=self.cleanup_port).pack(side="left", padx=(8, 0))
+        ttk.Button(top, text="停止所有隧道", command=self.cleanup_port).pack(side="left", padx=(8, 0))
 
         # 表格
         cols = ("name", "addr", "local_port", "status")
@@ -424,56 +424,21 @@ class App(tk.Tk):
         self.destroy()
 
     def cleanup_port(self):
-        """清理本地 SOCKS5 端口占用"""
-        import subprocess
-        import sys
+        """只清理本程序创建的 SSH SOCKS5 隧道，不动其他程序"""
+        # 只停止本程序管理的连接
+        if not self.conns:
+            messagebox.showinfo("提示", "当前没有运行中的 SSH 隧道")
+            return
         
-        # 获取当前选中的端口，默认 1080
-        name = self._sel_name()
-        port = 1080
-        if name:
-            p = self._profile(name)
-            if p:
-                port = int(p.get("local_port", 1080))
+        stopped = []
+        for name in list(self.conns.keys()):
+            self._stop(name)
+            stopped.append(name)
         
-        try:
-            if sys.platform == "win32":
-                # Windows: 查找并杀掉占用端口的进程
-                result = subprocess.run(
-                    ["netstat", "-ano"],
-                    capture_output=True, text=True
-                )
-                killed = []
-                for line in result.stdout.splitlines():
-                    if f":{port}" in line and "LISTENING" in line:
-                        parts = line.split()
-                        if len(parts) >= 5:
-                            pid = parts[-1]
-                            # 不杀自己
-                            if pid != str(os.getpid()):
-                                subprocess.run(["taskkill", "/F", "/PID", pid], 
-                                             capture_output=True)
-                                killed.append(pid)
-                if killed:
-                    messagebox.showinfo("完成", f"已清理端口 {port}，结束进程: {', '.join(killed)}")
-                else:
-                    messagebox.showinfo("提示", f"端口 {port} 未被占用或无法清理")
-            else:
-                # Mac/Linux: 使用 lsof
-                result = subprocess.run(
-                    ["lsof", "-ti", f":{port}"],
-                    capture_output=True, text=True
-                )
-                if result.stdout.strip():
-                    pids = result.stdout.strip().split()
-                    for pid in pids:
-                        if pid != str(os.getpid()):
-                            subprocess.run(["kill", "-9", pid], capture_output=True)
-                    messagebox.showinfo("完成", f"已清理端口 {port}，结束进程: {', '.join(pids)}")
-                else:
-                    messagebox.showinfo("提示", f"端口 {port} 未被占用")
-        except Exception as e:
-            messagebox.showerror("错误", f"清理失败: {e}")
+        if stopped:
+            messagebox.showinfo("完成", f"已停止隧道: {', '.join(stopped)}")
+        else:
+            messagebox.showinfo("提示", "没有需要清理的隧道")
 
     def copy_proxy(self):
         """复制代理地址到剪贴板"""
