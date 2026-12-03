@@ -1,4 +1,16 @@
-# SSH 隧道管理器
+# SSH SOCKS5 代理管理器
+
+## 下载和使用
+
+从 Releases 下载当前版本：Windows 下载 `SSHSOCKS5Manager.exe`，双击运行；Intel Mac 下载 `SSHSOCKS5Manager-macOS-Intel.zip`，解压后运行应用。无需另行安装 Python。macOS 包未经过 Apple 公证，首次打开可能需要在「系统设置 → 隐私与安全性」中允许打开；Windows 可能显示 SmartScreen 提示。
+
+新增代理时填写 SSH 地址、端口、用户名、密码和本地 SOCKS5 端口。启动后在浏览器或其他应用中配置 SOCKS5 代理 `127.0.0.1:端口`，域名需要通过代理解析时使用客户端的远程 DNS / SOCKS5 hostname 选项。
+
+**安全提示：**密码仅经过 Base64 编码，不能防止本机用户读取；程序自动接受 SSH 服务器主机密钥，不校验服务器身份。请只在可信环境使用，不要在不可信网络连接敏感服务器。
+
+当前 Actions 构建 `ssh_socks5_manager.py`；下面的旧版说明针对独立的固定端口转发程序 `ssh_tunnel_manager.py`，并非当前发布的 SOCKS5 应用。
+
+# 旧版 SSH 隧道管理器
 
 给普通同事用的极简 SSH 端口转发工具。Windows / macOS 通用，单个可执行文件，双击即用。
 

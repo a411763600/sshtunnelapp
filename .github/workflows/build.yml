@@ -1,31 +1,54 @@
-name: Build Intel Mac Only
+name: Build SSH SOCKS5 Manager
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build-macos-intel:
-    runs-on: macos-12
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: SSHSOCKS5Manager-Windows
+          - os: macos-15-intel
+            artifact: SSHSOCKS5Manager-macOS-Intel
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      
       - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+      - name: Check tkinter and run tests
         run: |
-          pip install -r requirements.txt
-          pip install pyinstaller
-      
-      - name: Build
-        run: pyinstaller -F -w -n SSHSOCKS5Manager ssh_socks5_manager.py
-      
-      - name: Upload
+          python -c "import tkinter; print('Tk version:', tkinter.TkVersion)"
+          python -m unittest discover -s tests -v
+      - name: Build application
+        run: python -m PyInstaller -F -w -n SSHSOCKS5Manager ssh_socks5_manager.py
+      - name: Package macOS app
+        if: runner.os == 'macOS'
+        run: |
+          test -x dist/SSHSOCKS5Manager.app/Contents/MacOS/SSHSOCKS5Manager
+          file dist/SSHSOCKS5Manager.app/Contents/MacOS/SSHSOCKS5Manager
+          ditto -c -k --sequesterRsrc --keepParent dist/SSHSOCKS5Manager.app dist/SSHSOCKS5Manager-macOS-Intel.zip
+      - name: Upload Windows executable
+        if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
-          name: SSHSOCKS5Manager-macOS-Intel
-          path: dist/SSHSOCKS5Manager.app
+          name: ${{ matrix.artifact }}
+          path: dist/SSHSOCKS5Manager.exe
+          if-no-files-found: error
+      - name: Upload macOS app
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/SSHSOCKS5Manager-macOS-Intel.zip
+          if-no-files-found: error

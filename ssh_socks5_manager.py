@@ -43,41 +43,68 @@ class Socks5Server(threading.Thread):
         self.local_port = local_port
         self.transport = transport
         self.on_error = on_error
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
+        self.ready = threading.Event()
+        self.error = None
         self.sock = None
 
     def run(self):
         try:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if exclusive is not None:
+                self.sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+            else:
+                self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self.sock.bind(("127.0.0.1", self.local_port))
             self.sock.listen(100)
             self.sock.settimeout(1.0)
+            self.ready.set()
+            while not self._stop_event.is_set():
+                try:
+                    client, _ = self.sock.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                threading.Thread(target=self._handle, args=(client,), daemon=True).start()
         except Exception as e:
-            self.on_error(f"SOCKS5 端口 {self.local_port} 监听失败: {e}")
-            return
-        while not self._stop.is_set():
-            try:
-                client, _ = self.sock.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+            if not self._stop_event.is_set():
+                self.error = f"SOCKS5 端口 {self.local_port} 监听失败: {e}"
+                self.on_error(self.error)
+        finally:
+            self.ready.set()
+            if self.sock:
+                self.sock.close()
+
+    @staticmethod
+    def _recv_exact(client, size):
+        parts = []
+        while size:
+            part = client.recv(size)
+            if not part:
+                raise ConnectionError("SOCKS5 客户端连接已关闭")
+            parts.append(part)
+            size -= len(part)
+        return b"".join(parts)
 
     def _handle(self, client):
         try:
-            # SOCKS5 握手
-            ver, nmethods = struct.unpack("!BB", client.recv(2))
+            client.settimeout(15)
+            # SOCKS5 握手，TCP 数据可能分多次到达。
+            ver, nmethods = struct.unpack("!BB", self._recv_exact(client, 2))
             if ver != 5:
                 client.close()
                 return
-            methods = client.recv(nmethods)
-            # 无需认证
-            client.sendall(struct.pack("!BB", 5, 0))
+            methods = self._recv_exact(client, nmethods)
+            if 0 not in methods:
+                client.sendall(b"\x05\xff")
+                client.close()
+                return
+            client.sendall(b"\x05\x00")
 
             # 请求
-            ver, cmd, rsv, atyp = struct.unpack("!BBBB", client.recv(4))
+            ver, cmd, rsv, atyp = struct.unpack("!BBBB", self._recv_exact(client, 4))
             if ver != 5 or cmd != 1:  # 只支持 CONNECT
                 client.sendall(struct.pack("!BBBBIH", 5, 7, 0, 1, 0, 0))
                 client.close()
@@ -85,26 +112,35 @@ class Socks5Server(threading.Thread):
 
             # 解析目标地址
             if atyp == 1:  # IPv4
-                addr = socket.inet_ntoa(client.recv(4))
+                addr = socket.inet_ntoa(self._recv_exact(client, 4))
             elif atyp == 3:  # 域名
-                addr_len = client.recv(1)[0]
-                addr = client.recv(addr_len).decode()
+                addr_len = self._recv_exact(client, 1)[0]
+                addr = self._recv_exact(client, addr_len).decode("idna")
             elif atyp == 4:  # IPv6
-                addr = socket.inet_ntop(socket.AF_INET6, client.recv(16))
+                addr = socket.inet_ntop(socket.AF_INET6, self._recv_exact(client, 16))
             else:
+                client.sendall(struct.pack("!BBBBIH", 5, 8, 0, 1, 0, 0))
                 client.close()
                 return
-            port = struct.unpack("!H", client.recv(2))[0]
+            port = struct.unpack("!H", self._recv_exact(client, 2))[0]
 
             # 通过 SSH 隧道连接目标
-            chan = self.transport.open_channel(
-                "direct-tcpip",
-                (addr, port),
-                client.getpeername(),
-            )
+            try:
+                chan = self.transport.open_channel(
+                    "direct-tcpip",
+                    (addr, port),
+                    client.getpeername(),
+                )
+                if chan is None:
+                    raise ConnectionError("SSH 通道打开失败")
+            except Exception:
+                client.sendall(struct.pack("!BBBBIH", 5, 5, 0, 1, 0, 0))
+                client.close()
+                return
 
-            # 成功响应
+            # 成功响应后移除握手超时。
             client.sendall(struct.pack("!BBBBIH", 5, 0, 0, 1, 0, 0))
+            client.settimeout(None)
 
             # 双向转发
             def pump(src, dst):
@@ -132,12 +168,15 @@ class Socks5Server(threading.Thread):
                 pass
 
     def stop(self):
-        self._stop.set()
-        try:
-            if self.sock:
-                self.sock.close()
-        except Exception:
-            pass
+        self._stop_event.set()
+        if self.sock:
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.sock.close()
+        if self.ident is not None and threading.current_thread() is not self:
+            self.join(timeout=2)
 
 
 class Socks5Connection:
@@ -150,12 +189,18 @@ class Socks5Connection:
         self.server = None
         self.running = False
         self.error = ""
+        self._cancelled = threading.Event()
+        self._lock = threading.Lock()
 
     def start(self):
         threading.Thread(target=self._start, daemon=True).start()
 
     def _start(self):
+        c = None
+        handed_off = False
         try:
+            if self._cancelled.is_set():
+                return
             self.on_status("连接中…")
             c = paramiko.SSHClient()
             c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
@@ -170,42 +215,48 @@ class Socks5Connection:
                 allow_agent=False,
                 look_for_keys=False,
             )
+            if self._cancelled.is_set():
+                return
             c.get_transport().set_keepalive(15)
-            self.client = c
-
-            # 启动 SOCKS5
             local_port = int(self.profile.get("local_port", 1080))
-            self.server = Socks5Server(
-                local_port,
-                c.get_transport(),
-                lambda msg: self.on_status(f"失败: {msg}"),
-            )
-            self.server.start()
-
-            # 确认启动成功
-            import time
-            time.sleep(0.2)
-            if self.server.sock is None:
-                raise RuntimeError(f"SOCKS5 端口 {local_port} 启动失败")
-
-            self.running = True
+            server = Socks5Server(local_port, c.get_transport(), lambda msg: None)
+            with self._lock:
+                if self._cancelled.is_set():
+                    return
+                self.client = c
+                self.server = server
+                handed_off = True
+                server.start()
+            if not server.ready.wait(10):
+                raise RuntimeError(f"SOCKS5 端口 {local_port} 启动超时")
+            with self._lock:
+                if self._cancelled.is_set():
+                    return
+                if server.error:
+                    raise RuntimeError(server.error)
+                self.running = True
             self.on_status(f"已连接 (127.0.0.1:{local_port})")
         except Exception as e:
-            self.error = str(e)
+            with self._lock:
+                if self._cancelled.is_set():
+                    return
+                self.error = str(e)
             self.stop()
             self.on_status(f"失败: {e}")
+        finally:
+            if c and not handed_off:
+                c.close()
 
     def stop(self):
-        if self.server:
-            self.server.stop()
-            self.server = None
-        try:
-            if self.client:
-                self.client.close()
-        except Exception:
-            pass
-        self.client = None
-        self.running = False
+        with self._lock:
+            self._cancelled.set()
+            server, self.server = self.server, None
+            client, self.client = self.client, None
+            self.running = False
+        if server:
+            server.stop()
+        if client:
+            client.close()
 
 
 # ---------------- GUI ----------------
@@ -393,10 +444,20 @@ class App(tk.Tk):
         if not name or name in self.conns:
             return
         p = self._profile(name)
-        conn = Socks5Connection(p, lambda text, n=name: self._set_status(n, text))
+        conn = None
+        def status_changed(text):
+            def apply():
+                if self.conns.get(name) is not conn:
+                    return
+                if text.startswith("失败:"):
+                    self.conns.pop(name, None)
+                if self.tree.exists(name):
+                    self.tree.set(name, "status", text[:50])
+            self.after(0, apply)
+        conn = Socks5Connection(p, status_changed)
         self.conns[name] = conn
-        conn.start()
         self._set_status(name, "连接中…")
+        conn.start()
 
     def _stop(self, name):
         conn = self.conns.pop(name, None)
